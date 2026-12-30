@@ -141,11 +141,11 @@ def _validate_ct_series(input_dir: Path):
     if modality != "CT":
         return False, ("MODALITY_MISMATCH", f"Expected CT, got {modality!r}")
 
-    study_desc = (getattr(ds, "StudyDescription", "") or "").lower()
-    keywords = ("abdomen", "liver", "abd", "pelvis")
-    if not any(k in study_desc for k in keywords):
-        return False, ("BODY_PART_MISMATCH",
-                       f"StudyDescription '{study_desc}' does not look like abdomen/liver")
+    # study_desc = (getattr(ds, "StudyDescription", "") or "").lower()
+    # keywords = ("abdomen", "liver", "abd", "pelvis")
+    # if not any(k in study_desc for k in keywords):
+    #     return False, ("BODY_PART_MISMATCH",
+    #                    f"StudyDescription '{study_desc}' does not look like abdomen/liver")
 
     return True, None
 
