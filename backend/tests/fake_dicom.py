@@ -25,7 +25,7 @@ FAKE = {
 }
 
 
-def make_fake_dicom(path: Path, study_uid: str, series_uid: str, number: int) -> None:
+def make_fake_dicom(path: Path, study_uid: str, series_uid: str, number: int, size: int = 2) -> None:
     sop_uid = generate_uid()
     meta = FileMetaDataset()
     meta.MediaStorageSOPClassUID = CT_IMAGE_STORAGE
@@ -69,23 +69,23 @@ def make_fake_dicom(path: Path, study_uid: str, series_uid: str, number: int) ->
     item.RequestingPhysician = FAKE["nested"]
     ds.RequestAttributesSequence = Sequence([item])
 
-    ds.Rows = 2
-    ds.Columns = 2
+    ds.Rows = size
+    ds.Columns = size
     ds.BitsAllocated = 16
     ds.BitsStored = 16
     ds.HighBit = 15
     ds.PixelRepresentation = 0
     ds.SamplesPerPixel = 1
     ds.PhotometricInterpretation = "MONOCHROME2"
-    ds.PixelData = b"\x00\x01" * 4
+    ds.PixelData = b"\x00\x01" * (size * size)
 
     ds.save_as(path, enforce_file_format=True)
 
 
-def make_fake_study(folder: Path, slices: int = 3):
-    """Create `slices` files in `folder`. Returns (study_uid, series_uid)."""
+def make_fake_study(folder: Path, slices: int = 3, size: int = 2):
+    """Create `slices` files of size x size pixels in `folder`. Returns (study_uid, series_uid)."""
     folder.mkdir(parents=True, exist_ok=True)
     study_uid, series_uid = generate_uid(), generate_uid()
     for n in range(1, slices + 1):
-        make_fake_dicom(folder / f"IM{n:04d}_DOE_JOHN.dcm", study_uid, series_uid, n)
+        make_fake_dicom(folder / f"IM{n:04d}_DOE_JOHN.dcm", study_uid, series_uid, n, size)
     return study_uid, series_uid

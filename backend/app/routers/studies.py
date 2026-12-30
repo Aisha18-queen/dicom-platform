@@ -1,5 +1,6 @@
 import shutil
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -39,6 +40,27 @@ async def _receive(files: list[UploadFile], study_dir: Path, raw_dir: Path) -> N
         else:
             raise HTTPException(400, "Only .dcm files or a .zip are accepted")
     check_all_dicom(raw_dir)
+
+
+def _start_job(db: Session, study_id: str, task: str, key: str, anon_dir: Path,
+               background_tasks: BackgroundTasks) -> str:
+    """Hand the anonymized study to the queue. Never raises: a queue problem becomes a
+    "failed" study with the error code QUEUE_UNAVAILABLE (which can be retried)."""
+    status = "anonymized"
+    try:
+        status = dispatch(task, key, anon_dir, background_tasks)
+        if status != "anonymized":
+            db.get(Study, study_id).status = status
+            db.commit()
+    except Exception:
+        db.rollback()
+        study = db.get(Study, study_id)
+        study.status = "failed"
+        study.error_code = "QUEUE_UNAVAILABLE"
+        study.error_message = "The analysis could not be started. Please try again later."
+        db.commit()
+        status = "failed"
+    return status
 
 
 @router.post("/detect")
@@ -106,32 +128,27 @@ async def upload_study(
         raise
 
     # 4. Save the study and the pseudonymization link (key <-> patient)
-    db.add(Study(id=study_id, owner_id=user.id, file_count=result.file_count,
-                 task=task, status="anonymized"))
-    db.flush()  # make sure the study row exists before the key table row refers to it
-    db.add(KeyTable(
-        study_id=study_id,
-        random_key=result.study_key,
-        patient_id=result.patient_id,
-        patient_name=result.patient_name,
-    ))
-    db.commit()
+    try:
+        db.add(Study(id=study_id, owner_id=user.id, file_count=result.file_count,
+                     task=task, status="anonymized"))
+        db.flush()  # make sure the study row exists before the key table row refers to it
+        db.add(KeyTable(
+            study_id=study_id,
+            random_key=result.study_key,
+            patient_id=result.patient_id,
+            patient_name=result.patient_name,
+        ))
+        db.commit()
+    except Exception:
+        # The originals are already deleted and the key was not saved, so the anonymized
+        # files could never be linked to a patient. Remove them rather than leave orphans.
+        db.rollback()
+        shutil.rmtree(study_dir, ignore_errors=True)
+        raise HTTPException(500, "The study could not be saved. Please upload it again.")
     audit.log(db, user.id, "upload", study_id)  # ids only, never patient data
 
     # 5. Hand the anonymized study (and only that, with its random key) to the worker
-    status = "anonymized"
-    try:
-        status = dispatch(task, result.study_key, anon_dir, background_tasks)
-        if status != "anonymized":
-            db.get(Study, study_id).status = status
-            db.commit()
-    except Exception:
-        study = db.get(Study, study_id)
-        study.status = "failed"
-        study.error_code = "QUEUE_UNAVAILABLE"
-        study.error_message = "The analysis could not be started. Please try again later."
-        db.commit()
-        status = "failed"
+    status = _start_job(db, study_id, task, result.study_key, anon_dir, background_tasks)
 
     return {
         "study_id": study_id,
@@ -147,14 +164,18 @@ def list_studies(db: Session = Depends(get_db), user: User = Depends(get_current
     q = db.query(Study)
     if user.role != "admin":
         q = q.filter_by(owner_id=user.id)
+    studies = q.all()
+    for s in studies:
+        results.expire_if_stale(db, s)
     return [{"id": s.id, "task": s.task, "status": s.status, "file_count": s.file_count}
-            for s in q.all()]
+            for s in studies]
 
 
 def _owned_study(db: Session, study_id: str, user: User) -> Study:
     s = db.get(Study, study_id)
     if not s or (user.role != "admin" and s.owner_id != user.id):
         raise HTTPException(404, "Study not found")
+    results.expire_if_stale(db, s)  # a job stuck for too long becomes "failed"
     return s
 
 
@@ -172,3 +193,31 @@ def get_result(study_id: str, db: Session = Depends(get_db), user: User = Depend
     s = _owned_study(db, study_id, user)
     audit.log(db, user.id, "view", study_id)
     return results.result_view(s)
+
+
+@router.post("/{study_id}/retry")
+def retry_study(
+    study_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("doctor", "admin")),
+):
+    """Send a study to the queue again. Only for failures that are not the model's fault
+    (queue down, timeout). A study the model rejected must be re-uploaded."""
+    s = _owned_study(db, study_id, user)
+    if s.status != "failed" or s.error_code not in results.RETRYABLE_ERRORS:
+        raise HTTPException(409, "Only a study that could not be started or timed out can be retried")
+    anon_dir = Path(settings.upload_dir) / study_id / "anonymized"
+    key_row = db.query(KeyTable).filter_by(study_id=study_id).first()
+    if not anon_dir.is_dir() or key_row is None:
+        raise HTTPException(409, "The anonymized files are no longer available; please upload the study again")
+
+    s.status = "anonymized"
+    s.error_code = ""
+    s.error_message = ""
+    s.result_json = ""
+    s.created_at = datetime.now(timezone.utc)  # the timeout clock restarts
+    db.commit()
+    audit.log(db, user.id, "retry", study_id)
+    status = _start_job(db, study_id, s.task, key_row.random_key, anon_dir, background_tasks)
+    return {"study_id": study_id, "status": status}

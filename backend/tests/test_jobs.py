@@ -157,3 +157,96 @@ def test_queue_failure_marks_the_study_as_failed(monkeypatch):
         assert body["status"] == "failed"
         res = c.get(f"/studies/{body['study_id']}/result", headers=h).json()
         assert res["error"]["code"] == "QUEUE_UNAVAILABLE"
+
+
+# ---- robustness: timeout, retry, cleanup -------------------------------------------------
+
+def fake_queue(monkeypatch):
+    """Replace Celery with a recorder, so jobs stay 'queued' and we can see how they were sent."""
+    sent = []
+    fake = SimpleNamespace(send_task=lambda name, args=None, queue=None, **kw: sent.append((name, args, queue, kw)))
+    monkeypatch.setattr(jobs, "_celery", lambda: fake)
+    return sent
+
+
+def make_old(study_id, hours=2):
+    """Pretend the study was created some hours ago."""
+    from datetime import datetime, timedelta, timezone
+    from app.database import SessionLocal
+    from app.models import Study
+    with SessionLocal() as db:
+        db.get(Study, study_id).created_at = datetime.now(timezone.utc) - timedelta(hours=hours)
+        db.commit()
+
+
+def test_celery_jobs_get_a_time_limit(monkeypatch):
+    sent = fake_queue(monkeypatch)
+    with TestClient(app) as c:
+        h = login(c)
+        upload(c, h, monkeypatch, "celery")
+        kwargs = sent[0][3]
+        assert kwargs["time_limit"] == settings.job_timeout_minutes * 60
+        assert kwargs["expires"] == settings.job_timeout_minutes * 60
+
+
+def test_a_stuck_job_times_out_and_can_be_retried(monkeypatch):
+    sent = fake_queue(monkeypatch)
+    with TestClient(app) as c:
+        h = login(c)
+        body = upload(c, h, monkeypatch, "celery")
+        sid = body["study_id"]
+        assert c.get(f"/studies/{sid}", headers=h).json()["status"] == "queued"
+
+        make_old(sid)  # the worker never answered
+        res = c.get(f"/studies/{sid}/result", headers=h).json()
+        assert res["status"] == "failed" and res["error"]["code"] == "JOB_TIMEOUT"
+
+        # A late answer from the dead job is refused (the study is already final).
+        late = c.post("/internal/results", headers=worker_headers(), json=success_payload(key_of(sid)))
+        assert late.status_code == 409
+
+        # Retry sends it to the queue again.
+        r = c.post(f"/studies/{sid}/retry", headers=h)
+        assert r.status_code == 200 and r.json()["status"] == "queued"
+        assert len(sent) == 2 and sent[1][1] == [key_of(sid), "liver_ct"]
+        again = c.get(f"/studies/{sid}/result", headers=h).json()
+        assert again["status"] == "queued" and again["error"] is None
+
+
+def test_retry_is_refused_when_the_model_rejected_the_study(monkeypatch):
+    with TestClient(app) as c:
+        h = login(c)
+        body = upload(c, h, monkeypatch, "off")
+        payload = {"key": key_of(body["study_id"]), "task": "liver_ct", "status": "error",
+                   "error": {"code": "NO_LIVER_FOUND", "message": "No liver."}}
+        c.post("/internal/results", headers=worker_headers(), json=payload)
+        r = c.post(f"/studies/{body['study_id']}/retry", headers=h)
+        assert r.status_code == 409
+
+
+def test_retry_after_a_queue_failure(monkeypatch):
+    def broken():
+        raise RuntimeError("Redis is down")
+    monkeypatch.setattr(jobs, "_celery", broken)
+    with TestClient(app) as c:
+        h = login(c)
+        body = upload(c, h, monkeypatch, "celery")
+        assert body["status"] == "failed"
+        sent = fake_queue(monkeypatch)  # Redis is back
+        r = c.post(f"/studies/{body['study_id']}/retry", headers=h)
+        assert r.json()["status"] == "queued" and len(sent) == 1
+
+
+def test_a_database_failure_after_anonymizing_leaves_no_files(monkeypatch):
+    from app.routers import studies as studies_router
+    before = set(Path(settings.upload_dir).iterdir())
+
+    def broken_key_table(**kwargs):
+        raise RuntimeError("database down")
+    monkeypatch.setattr(studies_router, "KeyTable", broken_key_table)
+
+    with TestClient(app) as c:
+        h = login(c)
+        r = c.post("/studies", headers=h, data=LIVER, files=real_dicom_files(2))
+        assert r.status_code == 500
+    assert set(Path(settings.upload_dir).iterdir()) == before  # nothing orphaned on disk

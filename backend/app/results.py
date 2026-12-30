@@ -1,6 +1,7 @@
 """What happens when a worker's answer arrives (or is produced locally)."""
 import json
 import shutil
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -13,6 +14,9 @@ from .models import KeyTable, Study
 
 DISCLAIMER = "Research use only, not for clinical diagnosis"
 FINAL_STATUSES = ("done", "failed")
+ACTIVE_STATUSES = ("queued", "processing")
+# Failures that are not the model's fault: the study can safely be sent again.
+RETRYABLE_ERRORS = ("QUEUE_UNAVAILABLE", "JOB_TIMEOUT")
 
 
 class WorkerResult(BaseModel):
@@ -40,6 +44,26 @@ def mark_processing(db: Session, key: str) -> None:
     if study.status in ("anonymized", "queued"):
         study.status = "processing"
         db.commit()
+
+
+def expire_if_stale(db: Session, study: Study) -> bool:
+    """Mark a job that has been queued/processing for too long as failed (JOB_TIMEOUT).
+
+    Called whenever a study is read, so no scheduler is needed. It covers a worker that
+    crashed, was killed by the time limit, or never started. Returns True if it expired.
+    """
+    if study.status not in ACTIVE_STATUSES:
+        return False
+    started = study.created_at
+    if started.tzinfo is None:  # SQLite returns naive datetimes; they are stored as UTC
+        started = started.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - started <= timedelta(minutes=settings.job_timeout_minutes):
+        return False
+    study.status = "failed"
+    study.error_code = "JOB_TIMEOUT"
+    study.error_message = "The analysis took too long and was stopped. You can retry it."
+    db.commit()
+    return True
 
 
 def apply_result(db: Session, payload) -> Study:

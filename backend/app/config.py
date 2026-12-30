@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     transfer_dir: str = "./data/transfer"
     worker_secret: str = "dev-worker-secret"  # CHANGE in .env for any real deployment
     dummy_delay_seconds: float = 3.0          # makes "processing" visible in the UI
+    # A job still queued/processing after this long is marked failed (JOB_TIMEOUT).
+    # Real models on CPU can be slow: raise this if a legitimate run needs more time.
+    job_timeout_minutes: int = 30
 
 
 settings = Settings()

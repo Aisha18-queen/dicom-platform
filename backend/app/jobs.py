@@ -40,7 +40,11 @@ def dispatch(task: str, key: str, anon_dir: Path, background_tasks: BackgroundTa
         return "queued"
     if mode == "celery":
         # One queue per task (named brain_mri / liver_ct): each model has its own worker image.
-        _celery().send_task("worker.run_job", args=[key, task], queue=task, retry=False)
+        # time_limit: the worker process is killed if the model runs longer than this.
+        # expires: a job nobody picked up in time is discarded instead of running late.
+        limit = settings.job_timeout_minutes * 60
+        _celery().send_task("worker.run_job", args=[key, task], queue=task, retry=False,
+                            time_limit=limit, expires=limit)
         return "queued"
     raise ValueError(f"Unknown QUEUE_MODE: {mode}")
 

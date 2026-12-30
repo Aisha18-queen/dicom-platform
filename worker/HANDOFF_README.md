@@ -60,16 +60,21 @@ The worker picks the right path by looking at file extensions in `input_dir`.
 | Code | Meaning |
 |---|---|
 | `UNREADABLE_INPUT` | Folder has no .dcm / .png / .jpg files |
-| `SEQUENCE_MISMATCH` | MRI sequence is not T1-weighted |
 | `NO_VALID_SLICES` | All slices discarded after filtering |
+
+(The T1-weighted sequence check is done by the backend before the job is enqueued,
+so the worker does not emit `SEQUENCE_MISMATCH`.)
 
 ### Liver CT
 
 | Code | Meaning |
 |---|---|
-| `BODY_PART_MISMATCH` | StudyDescription does not look like abdomen/liver |
 | `NO_LIVER_FOUND` | Empty liver mask |
 | `OUTPUT_WRITE_FAILED` | Could not write the SEG file in `output_dir` |
+
+(Body-part validation is done by the backend before the job is enqueued — the
+anonymizer removes `StudyDescription` / `BodyPartExamined`, so the worker cannot
+check these itself.)
 
 ## Dependencies (minimal set to run the skeletons)
 

@@ -159,7 +159,11 @@ def _dicom_to_rgb_images(input_dir: Path):
 # ---------------------------------------------------------------------------
 
 def _validate_mri_series(input_dir: Path):
-    """Check modality and T1-weighted sequence from the first DICOM."""
+    """
+    Check only that the series is an MR. The T1-weighted check is done by the
+    backend before enqueuing the job, so the worker does not re-check TR/TE here
+    (those tags are often missing after anonymization anyway).
+    """
     import pydicom
 
     dcms = sorted(input_dir.glob("*.dcm"))
@@ -171,17 +175,6 @@ def _validate_mri_series(input_dir: Path):
     if getattr(ds, "Modality", "") != "MR":
         return False, ("MODALITY_MISMATCH",
                        f"Expected MR, got {getattr(ds, 'Modality', '')!r}")
-
-    desc = (getattr(ds, "SeriesDescription", "") or "").lower()
-    looks_like_t1 = "t1" in desc and "flair" not in desc and "t2" not in desc
-
-    if not looks_like_t1:
-        # fallback: typical T1 has short TR/TE
-        tr = float(getattr(ds, "RepetitionTime", 9999))
-        te = float(getattr(ds, "EchoTime", 9999))
-        if not (tr < 1000 and te < 30):
-            return False, ("SEQUENCE_MISMATCH",
-                           f"Series description {desc!r} is not T1-weighted")
 
     return True, None
 

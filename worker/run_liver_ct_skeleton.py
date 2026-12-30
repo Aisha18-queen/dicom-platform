@@ -127,7 +127,11 @@ def run_liver_ct(
 # ---------------------------------------------------------------------------
 
 def _validate_ct_series(input_dir: Path):
-    """Check modality and body part from the first readable DICOM."""
+    """
+    Check that the series is a CT. Body-part check is intentionally skipped here:
+    the anonymizer removes StudyDescription / BodyPartExamined, and the backend
+    validates the scan type before enqueuing the job.
+    """
     dcms = sorted(input_dir.glob("*.dcm"))
     if not dcms:
         return False, ("UNREADABLE_DICOM", "No .dcm files found in input_dir")
@@ -140,12 +144,6 @@ def _validate_ct_series(input_dir: Path):
     modality = getattr(ds, "Modality", "")
     if modality != "CT":
         return False, ("MODALITY_MISMATCH", f"Expected CT, got {modality!r}")
-
-    # study_desc = (getattr(ds, "StudyDescription", "") or "").lower()
-    # keywords = ("abdomen", "liver", "abd", "pelvis")
-    # if not any(k in study_desc for k in keywords):
-    #     return False, ("BODY_PART_MISMATCH",
-    #                    f"StudyDescription '{study_desc}' does not look like abdomen/liver")
 
     return True, None
 
@@ -166,19 +164,41 @@ def _dicom_series_to_sitk(input_dir: Path) -> sitk.Image:
 
 def _run_swinunetr_stub(volume: sitk.Image) -> sitk.Image:
     """
-    STUB — replace with the real MONAI SwinUNETR pipeline from the thesis repo:
+    STUB — paints a fake liver (large ellipsoid) and a small tumour ellipsoid inside,
+    so the backend can test the end-to-end success path and the OHIF overlay before
+    the real model is plugged in.
+
+    Real pipeline (plugged in before the final demo):
       - Spacing(target_spacing)
       - ScaleIntensityRange(HU_WINDOW -> [0, 1])
       - CropForeground
       - sliding_window_inference (96, 96, 64, overlap=0.25)
       - argmax over 3 channels (bg, liver, tumor)
-    For now it returns an empty mask the same size as the input so the pipeline runs end-to-end.
     """
     arr = sitk.GetArrayFromImage(volume)
-    empty_mask = np.zeros_like(arr, dtype=np.uint8)
-    mask = sitk.GetImageFromArray(empty_mask)
-    mask.CopyInformation(volume)
-    return mask
+    D, H, W = arr.shape
+    mask = np.zeros_like(arr, dtype=np.uint8)
+    zz, yy, xx = np.ogrid[:D, :H, :W]
+
+    # Fake liver: large ellipsoid, slightly off-centre (upper-right abdomen feel)
+    cz, cy, cx = D * 0.50, H * 0.45, W * 0.40
+    rz, ry, rx = D * 0.25, H * 0.20, W * 0.25
+    liver = ((zz - cz) ** 2 / rz ** 2
+             + (yy - cy) ** 2 / ry ** 2
+             + (xx - cx) ** 2 / rx ** 2) <= 1
+    mask[liver] = 1
+
+    # Fake tumour: small ellipsoid embedded inside the liver
+    tz, ty, tx = cz, cy - H * 0.05, cx - W * 0.03
+    trz, try_, trx = D * 0.06, H * 0.05, W * 0.05
+    tumour = ((zz - tz) ** 2 / trz ** 2
+              + (yy - ty) ** 2 / try_ ** 2
+              + (xx - tx) ** 2 / trx ** 2) <= 1
+    mask[tumour] = 2
+
+    out = sitk.GetImageFromArray(mask)
+    out.CopyInformation(volume)
+    return out
 
 
 def _keep_largest(mask: sitk.Image, labels=(1,)) -> sitk.Image:
