@@ -46,7 +46,10 @@ services:
         condition: service_healthy
 
   worker-mri:
-    build: ./worker
+    build:
+      context: ./worker
+      args:
+        REQUIREMENTS: requirements.mri.txt
     command: celery -A worker.celery_app worker -Q brain_mri --loglevel=info
     environment:
       CELERY_BROKER_URL: redis://redis:6379/0
@@ -60,7 +63,10 @@ services:
         condition: service_healthy
 
   worker-liver:
-    build: ./worker
+    build:
+      context: ./worker
+      args:
+        REQUIREMENTS: requirements.liver.txt
     command: celery -A worker.celery_app worker -Q liver_ct --loglevel=info
     environment:
       CELERY_BROKER_URL: redis://redis:6379/0

@@ -1,0 +1,6 @@
+celery[redis]
+httpx
+pydicom==2.4.4
+SimpleITK
+numpy==1.26.4
+# later (real model): torch, monai==1.5.2, highdicom

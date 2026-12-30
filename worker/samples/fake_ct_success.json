@@ -2,13 +2,15 @@
   "key": "b7e1-4d2a-9c05-3e41",
   "task": "liver_ct",
   "model": {
-    "name": "SwinUNETR"
+    "name": "SwinUNETR",
+    "version": "v4"
   },
   "status": "success",
   "result": {
     "liver_volume_ml": 1530.4,
     "tumor_volume_ml": 42.8,
     "lesion_count": 2,
+    "seg_file": "/output/b7e1-4d2a-9c05-3e41/seg.dcm",
     "seg_study_uid": "1.2.826.0.1.3680043.8.498.12345678901234567890",
     "seg_series_uid": "1.2.826.0.1.3680043.8.498.98765432109876543210",
     "segments": [

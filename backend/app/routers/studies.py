@@ -63,6 +63,7 @@ async def detect_study_task(
         "modality": ", ".join(sorted(info.modalities)),
         "body_part": ", ".join(sorted(info.body_parts)),
         "sequence": info.sequence,
+        "t1_status": info.t1_status,   # MRI only: "t1", "not_t1", "unknown" (empty for other modalities)
         "series_count": info.series_count,
         "file_count": info.file_count,
     }

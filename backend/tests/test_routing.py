@@ -1,9 +1,10 @@
 """Tests for the task selector: metadata checks and task detection."""
 import pytest
 from fastapi import HTTPException
+from pydicom.dataset import Dataset
 from pydicom.uid import generate_uid
 
-from app.routing import StudyInfo, check_task, detect_task, read_study_info
+from app.routing import StudyInfo, _t1_status, check_task, detect_task, read_study_info
 from tests.fake_dicom import make_fake_dicom, make_fake_study
 
 
@@ -18,6 +19,14 @@ def error_code(task, study_info):
     with pytest.raises(HTTPException) as caught:
         check_task(task, study_info)
     return caught.value.detail["code"]
+
+
+def mr(**tags):
+    """A bare MRI header with only the given tags."""
+    ds = Dataset()
+    for name, value in tags.items():
+        setattr(ds, name, value)
+    return ds
 
 
 def test_liver_ct_accepts_a_ct_abdomen():
@@ -69,3 +78,33 @@ def test_two_series_are_detected(tmp_path):
     make_fake_dicom(tmp_path / "a.dcm", study_uid, generate_uid(), 1)
     make_fake_dicom(tmp_path / "b.dcm", study_uid, generate_uid(), 2)
     assert read_study_info(tmp_path).series_count == 2
+
+
+# ---- T1-weighted check for brain MRI ----
+
+def test_t1_is_recognised_from_the_name():
+    assert _t1_status(mr(SeriesDescription="AX T1 MPRAGE")) == "t1"
+
+
+def test_t2_and_flair_are_not_t1():
+    assert _t1_status(mr(SeriesDescription="AX T2 FLAIR")) == "not_t1"
+    assert _t1_status(mr(SeriesDescription="T2 TSE")) == "not_t1"
+
+
+def test_t1_falls_back_to_the_timing_tags():
+    assert _t1_status(mr(RepetitionTime=500, EchoTime=15)) == "t1"
+    assert _t1_status(mr(RepetitionTime=4000, EchoTime=100)) == "not_t1"
+
+
+def test_t1_is_unknown_without_any_information():
+    assert _t1_status(mr()) == "unknown"
+
+
+def test_brain_mri_rejects_a_series_that_is_not_t1():
+    not_t1 = info(modalities={"MR"}, body_parts={"HEAD"}, t1_status="not_t1")
+    assert error_code("brain_mri", not_t1) == "SEQUENCE_MISMATCH"
+
+
+def test_an_unknown_sequence_is_only_a_warning():
+    unknown = info(modalities={"MR"}, body_parts={"HEAD"}, t1_status="unknown")
+    assert len(check_task("brain_mri", unknown)) == 1

@@ -54,6 +54,14 @@ def make_fake_dicom(path: Path, study_uid: str, series_uid: str, number: int) ->
     ds.BodyPartExamined = "ABDOMEN"
     ds.InstanceNumber = number
 
+    # Geometry, so image libraries (SimpleITK) can read the slices as one 3D volume.
+    ds.ImagePositionPatient = [0.0, 0.0, 2.5 * number]
+    ds.ImageOrientationPatient = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    ds.PixelSpacing = [0.78, 0.78]
+    ds.SliceThickness = 2.5
+    ds.RescaleIntercept = -1024
+    ds.RescaleSlope = 1
+
     # A private tag, and a person name hidden inside a sequence.
     ds.add_new(0x00090010, "LO", "ACME PRIVATE")
     ds.add_new(0x00091001, "LO", FAKE["private"])

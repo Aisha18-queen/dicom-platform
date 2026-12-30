@@ -2,9 +2,11 @@
 metadata agree with the doctor's choice?
 
 This runs on the RAW upload, BEFORE anonymization, because the anonymizer
-removes some tags. Only Modality and BodyPartExamined are used for the
-decision. Neither is patient information, so they can safely appear in
-responses and logs. Patient identifiers are only counted, never returned.
+removes some tags (for example SeriesDescription and StudyDescription), so the
+worker can no longer see them. Only Modality, BodyPartExamined and the MRI
+sequence are used for the decision. None of them is patient information, so
+they can safely appear in responses and logs. Patient identifiers are only
+counted, never returned.
 """
 import re
 from dataclasses import dataclass
@@ -39,6 +41,7 @@ class StudyInfo:
     study_count: int
     patient_count: int    # only a count: identifiers are never returned
     sequence: str = ""    # MRI sequence name, informational only
+    t1_status: str = ""   # "t1" | "not_t1" | "unknown" for MRI series, "" otherwise
 
 
 def _norm(value: str) -> str:
@@ -59,9 +62,28 @@ def _sequence_of(ds) -> str:
     return str(scanning or "")
 
 
+def _t1_status(ds) -> str:
+    """Is this MRI series T1-weighted? Same rule as the ML worker, applied to the raw tags:
+    names first (T2 / FLAIR rule it out, T1 confirms it), then repetition and echo times
+    (a typical T1 has TR < 1000 ms and TE < 30 ms). Without any clue the answer is "unknown".
+    This is a heuristic: vendors fill these tags differently."""
+    text = " ".join(str(ds.get(name, "") or "")
+                    for name in ("SeriesDescription", "ProtocolName", "SequenceName")).lower()
+    if "flair" in text or "t2" in text:
+        return "not_t1"
+    if "t1" in text:
+        return "t1"
+    try:
+        repetition_time, echo_time = float(ds.RepetitionTime), float(ds.EchoTime)
+    except (AttributeError, TypeError, ValueError):
+        return "unknown"
+    return "t1" if (repetition_time < 1000 and echo_time < 30) else "not_t1"
+
+
 def read_study_info(folder: Path) -> StudyInfo:
     """Read the routing-relevant tags of every file (pixel data is skipped)."""
     modalities, body_parts, series, studies, patients = set(), set(), set(), set(), set()
+    t1_values = set()
     sequence = ""
     files = sorted(p for p in Path(folder).iterdir() if p.is_file())
     for path in files:
@@ -69,7 +91,10 @@ def read_study_info(folder: Path) -> StudyInfo:
             ds = pydicom.dcmread(path, stop_before_pixels=True)
         except Exception:
             raise _error("INVALID_DICOM", "A file could not be read as DICOM.")
-        modalities.add(str(ds.get("Modality", "")).upper())
+        modality = str(ds.get("Modality", "")).upper()
+        modalities.add(modality)
+        if modality == "MR":
+            t1_values.add(_t1_status(ds))
         body_part = str(ds.get("BodyPartExamined", "")).strip()
         if body_part:
             body_parts.add(body_part)
@@ -78,10 +103,18 @@ def read_study_info(folder: Path) -> StudyInfo:
         patients.add(str(ds.get("PatientID", "")))
         sequence = sequence or _sequence_of(ds)
     modalities.discard("")
+    if "not_t1" in t1_values:
+        t1_status = "not_t1"
+    elif "t1" in t1_values:
+        t1_status = "t1"
+    elif "unknown" in t1_values:
+        t1_status = "unknown"
+    else:
+        t1_status = ""
     return StudyInfo(
         file_count=len(files), modalities=modalities, body_parts=body_parts,
         series_count=len(series), study_count=len(studies),
-        patient_count=len(patients), sequence=sequence,
+        patient_count=len(patients), sequence=sequence, t1_status=t1_status,
     )
 
 
@@ -136,4 +169,12 @@ def check_task(task: str, info: StudyInfo) -> list:
         if {p for p in parts if p not in spec["body_parts"]}:
             warnings.append(f"Body part ({', '.join(sorted(info.body_parts))}) is not a usual "
                             f"region for {spec['label']}.")
+
+    # The brain MRI model was trained on T1-weighted images only.
+    if task == "brain_mri":
+        if info.t1_status == "not_t1":
+            raise _error("SEQUENCE_MISMATCH",
+                         "Brain MRI needs a T1-weighted series, but this series does not look T1-weighted.")
+        if info.t1_status == "unknown":
+            warnings.append("Could not confirm that the series is T1-weighted; the result may be unreliable.")
     return warnings

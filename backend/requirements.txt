@@ -8,5 +8,6 @@ bcrypt
 python-multipart
 pydicom>=3.0
 celery[redis]
+pillow
 pytest
 httpx
