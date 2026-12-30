@@ -1,7 +1,11 @@
-# Everything on one machine, with the two zones simulated by what each container can see:
-#   clinical zone : db, backend (sees ./data, including uploads and the key table)
-#   compute zone  : redis, worker-* (see ONLY ./data/transfer, never the uploads)
-# Later this is split into compose.clinical.yml and compose.compute.yml (two Azure VMs).
+# Two zones, simulated on one machine with two Docker networks:
+#   clinical network : db, backend          (patient data, key table, uploads)
+#   compute network  : redis, worker-*      (anonymized data only)
+# The backend is the ONLY container on both networks: it is the single door between the zones.
+#   - workers can reach redis and the backend (/internal endpoints), but NOT the database
+#   - the database is not reachable from anything except the backend
+# Files: workers also mount only ./data/transfer, never ./data/uploads.
+# Later this is split into compose.clinical.yml and compose.compute.yml (two Azure VNets/VMs).
 services:
   db:
     image: postgres:16
@@ -11,6 +15,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks: [clinical]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
       interval: 5s
@@ -19,6 +24,7 @@ services:
 
   redis:
     image: redis:7
+    networks: [compute]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -39,6 +45,7 @@ services:
       - ./data:/data
     ports:
       - "8000:8000"
+    networks: [clinical, compute]
     depends_on:
       db:
         condition: service_healthy
@@ -58,6 +65,7 @@ services:
       WORKER_SECRET: ${WORKER_SECRET:-dev-worker-secret}
     volumes:
       - ./data/transfer:/data/transfer
+    networks: [compute]
     depends_on:
       redis:
         condition: service_healthy
@@ -75,9 +83,14 @@ services:
       WORKER_SECRET: ${WORKER_SECRET:-dev-worker-secret}
     volumes:
       - ./data/transfer:/data/transfer
+    networks: [compute]
     depends_on:
       redis:
         condition: service_healthy
+
+networks:
+  clinical: {}
+  compute: {}
 
 volumes:
   pgdata:
