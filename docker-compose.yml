@@ -1,5 +1,5 @@
 # Two zones, simulated on one machine with two Docker networks:
-#   clinical network : db, backend          (patient data, key table, uploads)
+#   clinical network : db, backend, orthanc (patient data, key table, uploads, DICOM store/viewer)
 #   compute network  : redis, worker-*      (anonymized data only)
 # The backend is the ONLY container on both networks: it is the single door between the zones.
 #   - workers can reach redis and the backend (/internal endpoints), but NOT the database
@@ -22,6 +22,25 @@ services:
       timeout: 3s
       retries: 10
 
+  orthanc:
+    # DICOM store + OHIF viewer. CLINICAL zone only: the workers cannot reach it.
+    # Only anonymized studies are ever sent here, by the backend.
+    image: orthancteam/orthanc
+    environment:
+      ORTHANC__NAME: "dicom-platform"
+      # Login required. Only the backend's account (from .env) is registered.
+      ORTHANC__REGISTERED_USERS: '{"${ORTHANC_USER:-backend}": "${ORTHANC_PASSWORD:?Set ORTHANC_PASSWORD in .env}"}'
+      # We upload through the REST API, so the DICOM network port is switched off.
+      ORTHANC__DICOM_SERVER_ENABLED: "false"
+      DICOM_WEB_PLUGIN_ENABLED: "true"
+      OHIF_PLUGIN_ENABLED: "true"
+    volumes:
+      - orthanc_db:/var/lib/orthanc/db
+    ports:
+      # 127.0.0.1 = reachable only from THIS computer (for testing). Never expose it publicly.
+      - "127.0.0.1:8042:8042"
+    networks: [clinical]
+
   redis:
     image: redis:7
     networks: [compute]
@@ -41,6 +60,7 @@ services:
       QUEUE_MODE: celery
       CELERY_BROKER_URL: redis://redis:6379/0
       WORKER_SECRET: ${WORKER_SECRET:-dev-worker-secret}
+      ORTHANC_URL: http://orthanc:8042
     volumes:
       - ./data:/data
     ports:
@@ -94,3 +114,4 @@ networks:
 
 volumes:
   pgdata:
+  orthanc_db:

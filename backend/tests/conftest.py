@@ -15,3 +15,4 @@ os.environ["ADMIN_USERNAME"] = "admin"
 os.environ["ADMIN_PASSWORD"] = "admin"
 os.environ["SECRET_KEY"] = "test-only-secret-key-at-least-32-bytes-long"
 os.environ["JOB_TIMEOUT_MINUTES"] = "30"
+os.environ["ORTHANC_URL"] = ""   # no Orthanc in tests, unless a test switches it on

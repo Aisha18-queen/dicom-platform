@@ -250,3 +250,82 @@ def test_a_database_failure_after_anonymizing_leaves_no_files(monkeypatch):
         r = c.post("/studies", headers=h, data=LIVER, files=real_dicom_files(2))
         assert r.status_code == 500
     assert set(Path(settings.upload_dir).iterdir()) == before  # nothing orphaned on disk
+
+
+# ---- Orthanc / viewer ---------------------------------------------------------------------
+
+def test_the_study_is_sent_to_the_viewer_when_orthanc_is_on(monkeypatch):
+    from app import orthanc
+    calls = []
+
+    def fake_push(anon_dir):
+        calls.append(anon_dir)
+        return {"orthanc_id": "abc", "study_uid": "1.2.3",
+                "viewer_path": "/ohif/viewer?StudyInstanceUIDs=1.2.3"}
+    monkeypatch.setattr(settings, "orthanc_url", "http://orthanc:8042")
+    monkeypatch.setattr(orthanc, "push_study", fake_push)
+    with TestClient(app) as c:
+        h = login(c)
+        body = upload(c, h)  # local mode: the dummy worker finishes at once
+        res = c.get(f"/studies/{body['study_id']}/result", headers=h).json()
+        assert res["status"] == "done"
+        assert res["viewer"]["study_uid"] == "1.2.3"
+        assert res["viewer"]["url"].endswith("/ohif/viewer?StudyInstanceUIDs=1.2.3")
+        assert len(calls) == 1 and calls[0].name == "anonymized"  # only the anonymized copy
+
+
+def test_no_viewer_link_when_orthanc_is_off():
+    with TestClient(app) as c:
+        h = login(c)
+        body = upload(c, h)
+        res = c.get(f"/studies/{body['study_id']}/result", headers=h).json()
+        assert res["status"] == "done" and res["viewer"] is None
+
+
+def test_an_orthanc_failure_does_not_fail_the_analysis(monkeypatch):
+    from app import orthanc
+
+    def broken(anon_dir):
+        raise RuntimeError("Orthanc is down")
+    monkeypatch.setattr(settings, "orthanc_url", "http://orthanc:8042")
+    monkeypatch.setattr(orthanc, "push_study", broken)
+    with TestClient(app) as c:
+        h = login(c)
+        body = upload(c, h)
+        res = c.get(f"/studies/{body['study_id']}/result", headers=h).json()
+        assert res["status"] == "done" and res["viewer"] is None
+
+
+def test_orthanc_client_uploads_every_file_and_reads_the_study_uid(monkeypatch, tmp_path):
+    import httpx
+    from app import orthanc
+    for i in range(3):
+        (tmp_path / f"{i}.dcm").write_bytes(b"x")
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path))
+        if request.method == "POST":
+            return httpx.Response(200, json={"ID": "inst", "ParentStudy": "S1"})
+        return httpx.Response(200, json={"MainDicomTags": {"StudyInstanceUID": "9.8.7"}})
+    monkeypatch.setattr(orthanc, "_client",
+                        lambda: httpx.Client(transport=httpx.MockTransport(handler), base_url="http://orthanc"))
+
+    info = orthanc.push_study(tmp_path)
+    assert info == {"orthanc_id": "S1", "study_uid": "9.8.7",
+                    "viewer_path": "/ohif/viewer?StudyInstanceUIDs=9.8.7"}
+    assert seen.count(("POST", "/instances")) == 3 and ("GET", "/studies/S1") in seen
+
+
+def test_orthanc_client_refuses_files_from_two_studies(monkeypatch, tmp_path):
+    import httpx
+    import pytest
+    from app import orthanc
+    for i in range(2):
+        (tmp_path / f"{i}.dcm").write_bytes(b"x")
+    parents = iter(["S1", "S2"])
+    monkeypatch.setattr(orthanc, "_client", lambda: httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ParentStudy": next(parents)})),
+        base_url="http://orthanc"))
+    with pytest.raises(ValueError):
+        orthanc.push_study(tmp_path)

@@ -1,5 +1,6 @@
 """What happens when a worker's answer arrives (or is produced locally)."""
 import json
+import logging
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,8 +10,11 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+from . import orthanc
 from .config import settings
 from .models import KeyTable, Study
+
+log = logging.getLogger(__name__)
 
 DISCLAIMER = "Research use only, not for clinical diagnosis"
 FINAL_STATUSES = ("done", "failed")
@@ -44,6 +48,20 @@ def mark_processing(db: Session, key: str) -> None:
     if study.status in ("anonymized", "queued"):
         study.status = "processing"
         db.commit()
+
+
+def _send_to_viewer(study_id: str):
+    """Put the anonymized study in Orthanc and return its viewer link.
+    Never raises: a viewer problem must not turn a finished analysis into a failure."""
+    if not orthanc.enabled():
+        return None
+    try:
+        info = orthanc.push_study(Path(settings.upload_dir) / study_id / "anonymized")
+    except Exception:
+        log.exception("Could not send the study to Orthanc")  # ids only, no patient data
+        return None
+    return {"study_uid": info["study_uid"],
+            "url": settings.orthanc_public_url.rstrip("/") + info["viewer_path"]}
 
 
 def expire_if_stale(db: Session, study: Study) -> bool:
@@ -81,6 +99,7 @@ def apply_result(db: Session, payload) -> Study:
         if payload.result is None:
             raise HTTPException(422, "A successful answer must contain 'result'")
         study.status = "done"
+        stored["viewer"] = _send_to_viewer(study.id)
     else:
         error = payload.error or {}
         study.status = "failed"
@@ -107,6 +126,7 @@ def result_view(study: Study) -> dict:
         "result": stored.get("result"),
         "model": stored.get("model"),
         "dummy": bool(stored.get("dummy", False)),
+        "viewer": stored.get("viewer"),   # {"study_uid", "url"} once the study is in Orthanc
         "error": error,
         "disclaimer": stored.get("disclaimer") or DISCLAIMER,
     }

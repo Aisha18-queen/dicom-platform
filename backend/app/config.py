@@ -29,5 +29,14 @@ class Settings(BaseSettings):
     # Real models on CPU can be slow: raise this if a legitimate run needs more time.
     job_timeout_minutes: int = 30
 
+    # Orthanc (the DICOM store + OHIF viewer, in the CLINICAL zone). Empty URL = disabled.
+    # Only the backend talks to it, with its own login; workers cannot reach it.
+    orthanc_url: str = ""                 # inside Docker: http://orthanc:8042
+    orthanc_user: str = "backend"
+    orthanc_password: str = ""
+    # The address the DOCTOR's browser uses to open the viewer (for now: straight to Orthanc,
+    # reachable from this computer only; later it goes behind the platform's login).
+    orthanc_public_url: str = "http://localhost:8042"
+
 
 settings = Settings()
