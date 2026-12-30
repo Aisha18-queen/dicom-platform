@@ -1,0 +1,14 @@
+{
+  "key": "d44f-6b91-2c77-8a15",
+  "task": "brain_mri",
+  "model": {
+    "name": "EfficientNetB3",
+    "version": "v1"
+  },
+  "status": "error",
+  "error": {
+    "code": "MODALITY_MISMATCH",
+    "message": "Expected MR modality, received CT. Please upload a brain MRI series."
+  },
+  "disclaimer": "Research use only, not for clinical diagnosis"
+}

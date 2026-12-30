@@ -1,0 +1,23 @@
+{
+  "key": "c82e-f104-aa31-7b9d",
+  "task": "brain_mri",
+  "model": {
+    "name": "EfficientNetB3",
+    "version": "v1"
+  },
+  "status": "success",
+  "result": {
+    "prediction": "meningioma",
+    "confidence": 0.4217,
+    "probabilities": {
+      "glioma": 0.3105,
+      "meningioma": 0.4217,
+      "notumor": 0.1498,
+      "pituitary": 0.1180
+    },
+    "slices_used": 18,
+    "aggregation": "mean_probability",
+    "low_confidence": true
+  },
+  "disclaimer": "Research use only, not for clinical diagnosis"
+}

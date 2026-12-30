@@ -44,7 +44,7 @@ def test_local_queue_runs_the_dummy_worker_to_the_end():
         res = c.get(f"/studies/{body['study_id']}/result", headers=h).json()
         assert res["status"] == "done" and res["task"] == "liver_ct"
         assert res["dummy"] is True                # fake results are always labelled
-        assert res["result"]["detection"]["tumor_detected"] is True
+        assert res["result"]["lesion_count"] == 2
         assert res["disclaimer"].startswith("Research use only")
         assert "key" not in res                    # the random key is never shown to the frontend
 
@@ -128,7 +128,9 @@ def test_dummy_workers_have_the_agreed_shape(tmp_path):
 
     ct = dummy_liver_ct(tmp_path, tmp_path, key)
     assert ct["key"] == key and ct["task"] == "liver_ct" and ct["status"] == "success"
-    assert "volumes_ml" in ct["result"] and "detection" in ct["result"]
+    for field in ("liver_volume_ml", "tumor_volume_ml", "lesion_count", "seg_file",
+                  "seg_study_uid", "seg_series_uid", "segments"):
+        assert field in ct["result"]
 
 
 def test_celery_mode_sends_the_job_to_the_queue_of_its_task(monkeypatch):

@@ -1,0 +1,20 @@
+{
+  "key": "b7e1-4d2a-9c05-3e41",
+  "task": "liver_ct",
+  "model": {
+    "name": "SwinUNETR"
+  },
+  "status": "success",
+  "result": {
+    "liver_volume_ml": 1530.4,
+    "tumor_volume_ml": 42.8,
+    "lesion_count": 2,
+    "seg_study_uid": "1.2.826.0.1.3680043.8.498.12345678901234567890",
+    "seg_series_uid": "1.2.826.0.1.3680043.8.498.98765432109876543210",
+    "segments": [
+      {"label": 1, "name": "liver", "color_rgb": [128, 174, 128]},
+      {"label": 2, "name": "tumor", "color_rgb": [241, 125, 125]}
+    ]
+  },
+  "disclaimer": "Research use only, not for clinical diagnosis"
+}
