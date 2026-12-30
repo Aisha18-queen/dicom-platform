@@ -11,3 +11,4 @@ celery[redis]
 pillow
 pytest
 httpx
+numpy
