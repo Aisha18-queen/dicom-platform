@@ -1,5 +1,5 @@
 # Two zones, simulated on one machine with two Docker networks:
-#   clinical network : db, backend, orthanc (patient data, key table, uploads, DICOM store/viewer)
+#   clinical network : db, backend, orthanc, caddy (patient data, key table, uploads, DICOM store, viewer door)
 #   compute network  : redis, worker-*      (anonymized data only)
 # The backend is the ONLY container on both networks: it is the single door between the zones.
 #   - workers can reach redis and the backend (/internal endpoints), but NOT the database
@@ -29,17 +29,30 @@ services:
     environment:
       ORTHANC__NAME: "dicom-platform"
       # Login required. Only the backend's account (from .env) is registered.
-      ORTHANC__REGISTERED_USERS: '{"${ORTHANC_USER:-backend}": "${ORTHANC_PASSWORD:?Set ORTHANC_PASSWORD in .env}"}'
+      ORTHANC__REGISTERED_USERS: '{"${ORTHANC_USER:-backend}": "${ORTHANC_PASSWORD:?Set ORTHANC_PASSWORD in .env}", "viewer": "${ORTHANC_VIEWER_PASSWORD:?Set ORTHANC_VIEWER_PASSWORD in .env}"}'
+      # "backend" uploads studies; "viewer" is used only by Caddy to serve the viewer.
       # We upload through the REST API, so the DICOM network port is switched off.
       ORTHANC__DICOM_SERVER_ENABLED: "false"
       DICOM_WEB_PLUGIN_ENABLED: "true"
       OHIF_PLUGIN_ENABLED: "true"
+      ORTHANC__OHIF__DATA_SOURCE: "dicom-web"   # images are fetched under /dicom-web/studies/<uid>/...
     volumes:
       - orthanc_db:/var/lib/orthanc/db
+    # No published port: Orthanc is reachable only from other containers on the clinical network.
+    networks: [clinical]
+
+  caddy:
+    # The only door to the viewer. Checks the doctor's viewer session with the backend first.
+    image: caddy:2
+    environment:
+      ORTHANC_VIEWER_BASIC: ${ORTHANC_VIEWER_BASIC:?Set ORTHANC_VIEWER_BASIC in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       # 127.0.0.1 = reachable only from THIS computer (for testing). Never expose it publicly.
-      - "127.0.0.1:8042:8042"
+      - "127.0.0.1:8081:8081"
     networks: [clinical]
+    depends_on: [orthanc, backend]
 
   redis:
     image: redis:7
@@ -61,6 +74,7 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       WORKER_SECRET: ${WORKER_SECRET:-dev-worker-secret}
       ORTHANC_URL: http://orthanc:8042
+      ORTHANC_PUBLIC_URL: http://localhost:8081
     volumes:
       - ./data:/data
     ports:

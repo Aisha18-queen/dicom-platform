@@ -36,7 +36,11 @@ class Settings(BaseSettings):
     orthanc_password: str = ""
     # The address the DOCTOR's browser uses to open the viewer (for now: straight to Orthanc,
     # reachable from this computer only; later it goes behind the platform's login).
-    orthanc_public_url: str = "http://localhost:8042"
+    orthanc_public_url: str = "http://localhost:8081"   # the Caddy door, not Orthanc itself
+    # Viewer access: a short-lived cookie that opens ONE study in the viewer.
+    viewer_cookie_name: str = "viewer_session"
+    viewer_token_minutes: int = 30
+    cookie_secure: bool = False   # True once the site is served over HTTPS (Azure)
 
 
 settings = Settings()

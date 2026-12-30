@@ -1,0 +1,18 @@
+{
+	auto_https off   # plain HTTP for local tests; on Azure this becomes HTTPS
+	admin off
+}
+
+:8081 {
+	# 1. Ask the backend before every request: valid viewer session, and is this address allowed?
+	#    Anything but a 200 answer is sent straight back to the browser.
+	forward_auth backend:8000 {
+		uri /viewer-check
+	}
+
+	# 2. Only then pass the request to Orthanc, signing in with the viewer account.
+	#    The browser never sees this password, and Orthanc is not published to the outside.
+	reverse_proxy orthanc:8042 {
+		header_up Authorization "Basic {$ORTHANC_VIEWER_BASIC}"
+	}
+}

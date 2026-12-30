@@ -7,7 +7,7 @@ from fastapi.responses import RedirectResponse
 from . import models
 from .config import settings
 from .database import Base, SessionLocal, engine
-from .routers import auth, internal, studies
+from .routers import auth, internal, studies, viewer
 from .security import hash_password
 
 
@@ -38,6 +38,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(studies.router)
 app.include_router(internal.router)
+app.include_router(viewer.router)
 
 
 @app.get("/", include_in_schema=False)
